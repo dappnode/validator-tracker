@@ -26,6 +26,10 @@ type DutiesChecker struct {
 	PreviouslyAllLive bool
 	PreviouslyOffline bool
 
+	// Validators offline in the last check, with the number of checks missed in a row
+	missedChecks      map[domain.ValidatorIndex]int
+	lastLivenessEpoch domain.Epoch
+
 	// Tracking of the time without being able to check the duties
 	dutiesUnknownSince    time.Time
 	dutiesUnknownNotified bool
@@ -124,6 +128,15 @@ func (a *DutiesChecker) performChecks(ctx context.Context, justifiedEpoch domain
 		}
 		a.PreviouslyAllLive = false
 		a.PreviouslyOffline = true
+		a.setOfflineNotified(justifiedEpoch, offline)
+	} else if newOffline := a.getNewOffline(justifiedEpoch, offline); len(newOffline) > 0 {
+		// More validators went offline while others already were
+		if notificationsEnabled[domain.Notifications.Liveness] {
+			logger.Debug("Sending notification for more validators going offline: %v", newOffline)
+			if err := a.Notifier.SendValidatorLivenessNot(newOffline, justifiedEpoch, false); err != nil {
+				logger.Warn("Error sending validator liveness notification: %v", err)
+			}
+		}
 	}
 
 	// Check for the second condition: all validators online after 1 or more were offline
