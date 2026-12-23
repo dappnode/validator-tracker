@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/dappnode/validator-tracker/internal/application/domain"
@@ -24,6 +25,11 @@ type DutiesChecker struct {
 	// Tracking previous states for notifications
 	PreviouslyAllLive bool
 	PreviouslyOffline bool
+
+	// Tracking of the time without being able to check the duties
+	dutiesUnknownSince    time.Time
+	dutiesUnknownNotified bool
+	noValidators          bool
 }
 
 func (a *DutiesChecker) Run(ctx context.Context) {
@@ -33,25 +39,37 @@ func (a *DutiesChecker) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			justifiedEpoch, err := a.Beacon.GetJustifiedEpoch(ctx)
-			if err != nil {
-				logger.Error("Error fetching justified epoch: %v", err)
-				a.lastRunHadError = true
-				continue
-			}
-
-			if justifiedEpoch == a.lastJustifiedEpoch && !a.lastRunHadError {
-				logger.Debug("Justified epoch %d unchanged and last run was successful, skipping check.", justifiedEpoch)
-				continue
-			}
-
-			a.lastJustifiedEpoch = justifiedEpoch
-			a.lastRunHadError = a.performChecks(ctx, justifiedEpoch) != nil
+			a.check(ctx, time.Now())
 
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (a *DutiesChecker) check(ctx context.Context, now time.Time) {
+	err := a.checkJustifiedEpoch(ctx)
+	a.reportDutiesUnknown(ctx, now, a.dutiesUnknownReason(ctx, err))
+}
+
+// checkJustifiedEpoch checks the duties if there is a new justified epoch or if the last check failed
+func (a *DutiesChecker) checkJustifiedEpoch(ctx context.Context) error {
+	justifiedEpoch, err := a.Beacon.GetJustifiedEpoch(ctx)
+	if err != nil {
+		logger.Error("Error fetching justified epoch: %v", err)
+		a.lastRunHadError = true
+		return fmt.Errorf("%w: %v", errJustifiedEpoch, err)
+	}
+
+	if justifiedEpoch == a.lastJustifiedEpoch && !a.lastRunHadError {
+		logger.Debug("Justified epoch %d unchanged and last run was successful, skipping check.", justifiedEpoch)
+		return nil
+	}
+
+	a.lastJustifiedEpoch = justifiedEpoch
+	err = a.performChecks(ctx, justifiedEpoch)
+	a.lastRunHadError = err != nil
+	return err
 }
 
 func (a *DutiesChecker) performChecks(ctx context.Context, justifiedEpoch domain.Epoch) error {
@@ -65,8 +83,9 @@ func (a *DutiesChecker) performChecks(ctx context.Context, justifiedEpoch domain
 	pubkeys, err := a.Brain.GetValidatorPubkeys()
 	if err != nil {
 		logger.Error("Error fetching pubkeys from brain: %v", err)
-		return err
+		return fmt.Errorf("%w: %v", errValidatorList, err)
 	}
+	a.noValidators = len(pubkeys) == 0
 
 	if len(pubkeys) == 0 {
 		logger.Debug("No pubkeys found in brain for epoch %d, nothing to check.", justifiedEpoch)

@@ -34,12 +34,27 @@ func NewBeaconAdapter(endpoint string) (ports.BeaconChainAdapter, error) {
 		_http.WithAddress(endpoint),
 		_http.WithHTTPClient(customHttpClient),
 		_http.WithTimeout(20*time.Second), // important as attestant API overrides my timeout TODO: investigate how
+		// The beacon node may be down or not ready yet
+		_http.WithAllowDelayedStart(true),
 	)
 	if err != nil {
 		return nil, err
 	}
 
 	return &beaconAttestantClient{client: client.(*_http.Service)}, nil
+}
+
+// GetSyncStatus retrieves the sync status of the beacon node.
+func (b *beaconAttestantClient) GetSyncStatus(ctx context.Context) (domain.SyncStatus, error) {
+	syncing, err := b.client.NodeSyncing(ctx, &api.NodeSyncingOpts{})
+	if err != nil {
+		return domain.SyncStatus{}, err
+	}
+	return domain.SyncStatus{
+		IsSyncing:    syncing.Data.IsSyncing,
+		IsOptimistic: syncing.Data.IsOptimistic,
+		SlotsBehind:  uint64(syncing.Data.SyncDistance),
+	}, nil
 }
 
 // GetFinalizedEpoch retrieves the latest finalized epoch from the beacon chain.

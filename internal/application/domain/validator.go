@@ -33,3 +33,12 @@ type ProposerDuty struct {
 	Slot           Slot
 	ValidatorIndex ValidatorIndex
 }
+
+// --------------------------------------------------------
+
+// SyncStatus is the state of the beacon node's sync
+type SyncStatus struct {
+	IsSyncing    bool
+	IsOptimistic bool // the execution client has not verified the head yet
+	SlotsBehind  uint64
+}

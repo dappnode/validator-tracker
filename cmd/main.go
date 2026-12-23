@@ -46,9 +46,8 @@ func main() {
 	)
 	brain := brain.NewBrainAdapter(cfg.BrainUrl)
 	beacon, err := beacon.NewBeaconAdapter(cfg.BeaconEndpoint)
-	// TODO: do not err on initialization, allow connection errors later. See https://github.com/attestantio/go-eth2-client/issues/254
 	if err != nil {
-		logger.Fatal("Failed to initialize beacon adapter. A live connection is required on startup: %v", err)
+		logger.Fatal("Failed to initialize beacon adapter: %v", err)
 	}
 
 	// Prepare context and WaitGroup for graceful shutdown

@@ -8,6 +8,7 @@ import (
 
 // ports/beaconchain_adapter.go
 type BeaconChainAdapter interface {
+	GetSyncStatus(ctx context.Context) (domain.SyncStatus, error)
 	GetFinalizedEpoch(ctx context.Context) (domain.Epoch, error)
 	GetJustifiedEpoch(ctx context.Context) (domain.Epoch, error)
 	GetValidatorDutiesBatch(ctx context.Context, epoch domain.Epoch, validatorIndices []domain.ValidatorIndex) ([]domain.ValidatorDuty, error)
