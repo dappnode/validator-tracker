@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"time"
 
 	"github.com/dappnode/validator-tracker/internal/application/domain"
+	"github.com/dappnode/validator-tracker/internal/application/ports"
 )
 
 // TODO: discuss isBanner
@@ -93,8 +95,15 @@ func (n *Notifier) sendNotification(payload NotificationPayload) error {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	connected := false
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected = true },
+	}))
 	resp, err := n.HTTPClient.Do(req)
 	if err != nil {
+		if !connected {
+			return fmt.Errorf("%w: %v", ports.ErrNotifierUnreachable, err)
+		}
 		return fmt.Errorf("failed to send notification: %w", err)
 	}
 	defer resp.Body.Close()
@@ -209,6 +218,34 @@ func (n *Notifier) SendBlockProposalNot(validators []domain.ValidatorIndex, epoc
 		CallToAction:  callToAction,
 	}
 	return n.sendNotification(payload)
+}
+
+// SendDutiesUnknownNot sends a notification when the duties of the validators cannot be checked.
+func (n *Notifier) SendDutiesUnknownNot(reason string) error {
+	title := "Validators cannot be checked"
+	body := fmt.Sprintf("❌ The validators on %s could not be checked for %d minutes: %s. They may be missing attestations and blocks, and there will be no alerts about it until this is solved. If a client is still syncing, wait until it finishes. Otherwise, check your clients in the Stakers tab.", n.Network, int(domain.DutiesUnknownDelay.Minutes()), reason)
+	return n.sendDutiesUnknown(title, body, High, Triggered, true)
+}
+
+// SendDutiesKnownNot sends a notification when the duties can be checked again after SendDutiesUnknownNot.
+func (n *Notifier) SendDutiesKnownNot() error {
+	title := "Validators can be checked again"
+	body := fmt.Sprintf("✅ The validators on %s can be checked again.", n.Network)
+	return n.sendDutiesUnknown(title, body, Low, Resolved, false)
+}
+
+func (n *Notifier) sendDutiesUnknown(title, body string, priority Priority, status Status, isBanner bool) error {
+	correlationId := string(domain.Notifications.Unknown)
+	return n.sendNotification(NotificationPayload{
+		Title:         title,
+		Body:          body,
+		Category:      &n.Category,
+		Priority:      &priority,
+		DnpName:       &n.SignerDnpName,
+		Status:        &status,
+		CorrelationId: &correlationId,
+		IsBanner:      &isBanner,
+	})
 }
 
 // Helper to join validator indexes as comma-separated string
